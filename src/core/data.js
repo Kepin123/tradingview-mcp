@@ -242,13 +242,32 @@ export async function getEquity() {
   return { success: true, data_points: equity?.data?.length || 0, source: equity?.source, data: equity?.data || [], equity_summary: equity?.equity_summary, note: equity?.note, error: equity?.error };
 }
 
-export async function getQuote({ symbol } = {}) {
-  const data = await evaluate(`
+function _normalizeSymbol(s) {
+  if (!s) return '';
+  const parts = String(s).toUpperCase().split(':');
+  return parts[parts.length - 1];
+}
+
+export async function getQuote({ symbol, _deps } = {}) {
+  const _evaluate = _deps?.evaluate || evaluate;
+
+  const check = await _evaluate(`
     (function() {
       var api = ${CHART_API};
-      var sym = ${safeString(symbol || '')};
-      if (!sym) { try { sym = api.symbol(); } catch(e) {} }
-      if (!sym) { try { sym = api.symbolExt().symbol; } catch(e) {} }
+      var activeSymbol = '';
+      try { activeSymbol = api.symbol(); } catch(e) {}
+      return { activeSymbol: activeSymbol, requested: ${safeString(symbol || '')} };
+    })()
+  `);
+  if (check && check.requested && _normalizeSymbol(check.requested) !== _normalizeSymbol(check.activeSymbol)) {
+    throw new Error(`quote_get only supports the symbol currently active on the chart ("${check.activeSymbol}"). It cannot fetch data for a different symbol ("${check.requested}") without visibly switching the live chart. Use chart_set_symbol first if you need a quote for another symbol, or omit "symbol" to quote the current chart.`);
+  }
+
+  const data = await _evaluate(`
+    (function() {
+      var api = ${CHART_API};
+      var sym = '';
+      try { sym = api.symbol(); } catch(e) {}
       var ext = {};
       try { ext = api.symbolExt() || {}; } catch(e) {}
       var bars = ${BARS_PATH};
